@@ -11,24 +11,35 @@
 <style>
   body { font-family: -apple-system, Helvetica, Arial, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; color: #222; }
   h1 { font-size: 1.25rem; margin-bottom: .25rem; }
+  h3 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
   .sub { color: #666; font-size: .9rem; margin-top: 0; }
   textarea { width: 100%; min-height: 180px; font-family: Menlo, Consolas, monospace; font-size: .95rem; padding: .6rem; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; }
-  .row { display: flex; gap: .5rem; margin: .6rem 0; flex-wrap: wrap; }
-  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: .5rem .9rem; cursor: pointer; font-size: .95rem; }
+  .row { display: flex; gap: .5rem; margin: .6rem 0; flex-wrap: wrap; align-items: center; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: .45rem .8rem; cursor: pointer; font-size: .9rem; }
   button.secondary { background: #e5e7eb; color: #222; }
-  button:hover { background: #1d4ed8; }
-  button.secondary:hover { background: #d1d5db; }
+  button.small { padding: .25rem .5rem; font-size: .8rem; }
+  button.danger { background: #dc2626; }
+  button:hover { filter: brightness(.92); }
+  input[type=text] { flex: 1; min-width: 140px; padding: .45rem; border: 1px solid #ccc; border-radius: 6px; font-size: .9rem; }
   #preview { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; min-height: 80px; margin-top: .5rem; line-height: 1.7; }
   #preview p { margin: .4rem 0 .8rem; }
   .err { color: #b91c1c; font-size: .9rem; }
   #status { font-weight: 600; min-height: 1.2rem; margin-top: .5rem; }
   .help { font-size: .85rem; color: #555; line-height: 1.6; margin-top: 1rem; }
   code { background: #f3f4f6; padding: 0 .25rem; border-radius: 4px; }
+  .symbols { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .symbols button { background: #f3f4f6; color: #222; font-family: Menlo, Consolas, monospace; }
+  .lib-item { display: flex; gap: .5rem; align-items: center; border: 1px solid #e5e7eb; border-radius: 6px; padding: .4rem .6rem; margin: .35rem 0; }
+  .lib-item .name { font-weight: 600; font-size: .9rem; }
+  .lib-item .code { font-family: Menlo, Consolas, monospace; font-size: .8rem; color: #555; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body>
 <h1>LaTeX to OneNote / 从 LaTeX 转到 OneNote</h1>
 <p class="sub">Type text with LaTeX formulas, see the preview, then copy and paste into OneNote or Word. Formulas paste as editable equations. / 输入带 LaTeX 公式的文字，查看预览，然后复制粘贴到 OneNote 或 Word。公式会以可编辑的公式形式粘贴。</p>
+
+<h3>Symbols / 符号</h3>
+<div class="symbols" id="symbols"></div>
 
 <textarea id="src" placeholder="Type here. Separate paragraphs with a blank line.&#10;Inline formula: $x^2 + y^2 = r^2$&#10;Display formula:&#10;$$\chi^2 = \sum \frac{(O-E)^2}{E}$$"></textarea>
 
@@ -38,22 +49,60 @@
 </div>
 <div id="status"></div>
 
+<h3>Saved formulas / 常用公式库</h3>
+<div class="row">
+  <input type="text" id="libName" placeholder="Name, e.g. Chi-square / 名称，例如 卡方">
+  <button onclick="saveSelection()">Save selected text / 保存选中内容</button>
+</div>
+<div class="help">Select a formula in the box above (including its dollar signs), type a name, then save. / 在上方输入框中选中公式（包括美元符号），输入名称后保存。</div>
+<div id="library"></div>
+
 <div class="help">
   <b>How to write / 写法：</b><br>
   Inline formula: wrap in single dollar signs, e.g. <code>$a^2$</code> / 行内公式：用单个美元符号包裹，例如 <code>$a^2$</code><br>
   Display formula on its own line: wrap in double dollar signs / 独立公式：单独一行，用两个美元符号包裹<br>
-  Fractions <code>\frac{a}{b}</code>, sums <code>\sum</code>, Greek letters <code>\alpha</code> / 分数、求和、希腊字母同普通 LaTeX<br>
   A blank line starts a new paragraph. / 空行表示新段落。
 </div>
 
-<h3 style="font-size:1rem;margin-top:1.5rem">Preview / 预览</h3>
+<h3>Preview / 预览</h3>
 <div id="preview"></div>
 
 <script>
 const srcEl = document.getElementById('src');
 const previewEl = document.getElementById('preview');
 const statusEl = document.getElementById('status');
+const libraryEl = document.getElementById('library');
+const libNameEl = document.getElementById('libName');
+const symbolsEl = document.getElementById('symbols');
 let ready = false;
+
+// Symbol buttons: label shown, LaTeX inserted (wrapped in $ signs)
+const SYMBOLS = [
+  ['x²', '$x^{2}$'], ['xₙ', '$x_{n}$'], ['a/b', '$\\frac{a}{b}$'], ['√', '$\\sqrt{x}$'],
+  ['Σ', '$\\sum_{i=1}^{n}$'], ['∫', '$\\int_{a}^{b} f(x)\\,dx$'], ['x̄', '$\\bar{x}$'],
+  ['α', '$\\alpha$'], ['β', '$\\beta$'], ['μ', '$\\mu$'], ['σ', '$\\sigma$'], ['χ²', '$\\chi^{2}$'],
+  ['≤', '$\\le$'], ['≥', '$\\ge$'], ['≠', '$\\ne$'], ['≈', '$\\approx$'], ['±', '$\\pm$'], ['·', '$\\cdot$'],
+  ['×', '$\\times$'], ['∞', '$\\infty$']
+];
+
+SYMBOLS.forEach(([label, code]) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.title = code;
+  b.onclick = () => insertAtCursor(code);
+  symbolsEl.appendChild(b);
+});
+
+function insertAtCursor(text) {
+  const start = srcEl.selectionStart;
+  const end = srcEl.selectionEnd;
+  const v = srcEl.value;
+  srcEl.value = v.slice(0, start) + text + v.slice(end);
+  const pos = start + text.length;
+  srcEl.setSelectionRange(pos, pos);
+  srcEl.focus();
+  render();
+}
 
 function escapeHtml(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -109,12 +158,76 @@ function clearAll() {
   statusEl.textContent = '';
 }
 
+// Saved formula library (stored in this browser only)
+function loadLibrary() {
+  try { return JSON.parse(localStorage.getItem('latex-library') || '[]'); } catch (e) { return []; }
+}
+
+function saveLibrary(items) {
+  try { localStorage.setItem('latex-library', JSON.stringify(items)); } catch (e) {}
+}
+
+function renderLibrary() {
+  const items = loadLibrary();
+  libraryEl.innerHTML = '';
+  if (items.length === 0) {
+    libraryEl.innerHTML = '<div class="help">No saved formulas yet. / 还没有保存的公式。</div>';
+    return;
+  }
+  items.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = 'lib-item';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = item.name;
+    const code = document.createElement('span');
+    code.className = 'code';
+    code.textContent = item.code;
+    const ins = document.createElement('button');
+    ins.className = 'small';
+    ins.textContent = 'Insert / 插入';
+    ins.onclick = () => insertAtCursor(item.code);
+    const del = document.createElement('button');
+    del.className = 'small danger';
+    del.textContent = 'Delete / 删除';
+    del.onclick = () => {
+      const current = loadLibrary();
+      current.splice(idx, 1);
+      saveLibrary(current);
+      renderLibrary();
+    };
+    row.append(name, code, ins, del);
+    libraryEl.appendChild(row);
+  });
+}
+
+function saveSelection() {
+  const sel = srcEl.value.slice(srcEl.selectionStart, srcEl.selectionEnd).trim();
+  const name = libNameEl.value.trim();
+  if (!sel) {
+    statusEl.textContent = 'Select some text in the box first. / 请先在输入框中选中内容。';
+    return;
+  }
+  if (!name) {
+    statusEl.textContent = 'Type a name first. / 请先输入名称。';
+    return;
+  }
+  const items = loadLibrary();
+  items.push({ name, code: sel });
+  saveLibrary(items);
+  libNameEl.value = '';
+  statusEl.textContent = 'Saved. / 已保存。';
+  renderLibrary();
+}
+
 srcEl.addEventListener('input', render);
 
 try {
   const saved = localStorage.getItem('latex-draft');
   if (saved) srcEl.value = saved;
 } catch (e) {}
+
+renderLibrary();
 
 MathJax.startup.promise.then(() => {
   ready = true;
