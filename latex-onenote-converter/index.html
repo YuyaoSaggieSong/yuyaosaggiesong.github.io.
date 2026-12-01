@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX to OneNote Converter</title>
+<script>
+  window.MathJax = { startup: { typeset: false } };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<style>
+  body { font-family: -apple-system, Helvetica, Arial, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.25rem; margin-bottom: .25rem; }
+  .sub { color: #666; font-size: .9rem; margin-top: 0; }
+  textarea { width: 100%; min-height: 180px; font-family: Menlo, Consolas, monospace; font-size: .95rem; padding: .6rem; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; }
+  .row { display: flex; gap: .5rem; margin: .6rem 0; flex-wrap: wrap; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: .5rem .9rem; cursor: pointer; font-size: .95rem; }
+  button.secondary { background: #e5e7eb; color: #222; }
+  button:hover { background: #1d4ed8; }
+  button.secondary:hover { background: #d1d5db; }
+  #preview { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; min-height: 80px; margin-top: .5rem; line-height: 1.7; }
+  #preview p { margin: .4rem 0 .8rem; }
+  .err { color: #b91c1c; font-size: .9rem; }
+  #status { font-weight: 600; min-height: 1.2rem; margin-top: .5rem; }
+  .help { font-size: .85rem; color: #555; line-height: 1.6; margin-top: 1rem; }
+  code { background: #f3f4f6; padding: 0 .25rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>LaTeX to OneNote / 从 LaTeX 转到 OneNote</h1>
+<p class="sub">Type text with LaTeX formulas, see the preview, then copy and paste into OneNote or Word. Formulas paste as editable equations. / 输入带 LaTeX 公式的文字，查看预览，然后复制粘贴到 OneNote 或 Word。公式会以可编辑的公式形式粘贴。</p>
+
+<textarea id="src" placeholder="Type here. Separate paragraphs with a blank line.&#10;Inline formula: $x^2 + y^2 = r^2$&#10;Display formula:&#10;$$\chi^2 = \sum \frac{(O-E)^2}{E}$$"></textarea>
+
+<div class="row">
+  <button onclick="copyAll()">Copy all / 全部复制</button>
+  <button class="secondary" onclick="clearAll()">Clear / 清空</button>
+</div>
+<div id="status"></div>
+
+<div class="help">
+  <b>How to write / 写法：</b><br>
+  Inline formula: wrap in single dollar signs, e.g. <code>$a^2$</code> / 行内公式：用单个美元符号包裹，例如 <code>$a^2$</code><br>
+  Display formula on its own line: wrap in double dollar signs / 独立公式：单独一行，用两个美元符号包裹<br>
+  Fractions <code>\frac{a}{b}</code>, sums <code>\sum</code>, Greek letters <code>\alpha</code> / 分数、求和、希腊字母同普通 LaTeX<br>
+  A blank line starts a new paragraph. / 空行表示新段落。
+</div>
+
+<h3 style="font-size:1rem;margin-top:1.5rem">Preview / 预览</h3>
+<div id="preview"></div>
+
+<script>
+const srcEl = document.getElementById('src');
+const previewEl = document.getElementById('preview');
+const statusEl = document.getElementById('status');
+let ready = false;
+
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function buildHtml(src) {
+  const parts = [];
+  const tokenized = src.replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (m, d, i) => {
+    const display = d !== undefined;
+    const tex = (display ? d : i).trim();
+    let mml;
+    try {
+      mml = MathJax.tex2mml(tex, { display });
+    } catch (e) {
+      mml = '<span class="err">[formula error: ' + escapeHtml(tex) + ']</span>';
+    }
+    parts.push(mml);
+    return '\u0000' + (parts.length - 1) + '\u0000';
+  });
+  return tokenized
+    .split(/\n\s*\n/)
+    .map(p => {
+      const text = escapeHtml(p).replace(/\n/g, ' ');
+      return '<p>' + text.replace(/\u0000(\d+)\u0000/g, (_, n) => parts[n]) + '</p>';
+    })
+    .join('\n');
+}
+
+function render() {
+  if (!ready) return;
+  previewEl.innerHTML = buildHtml(srcEl.value);
+  try { localStorage.setItem('latex-draft', srcEl.value); } catch (e) {}
+}
+
+async function copyAll() {
+  if (!ready) { statusEl.textContent = 'Still loading the formula engine, try again in a moment. / 公式引擎仍在加载，请稍后再试。'; return; }
+  const html = buildHtml(srcEl.value);
+  try {
+    const item = new ClipboardItem({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([srcEl.value], { type: 'text/plain' })
+    });
+    await navigator.clipboard.write([item]);
+    statusEl.textContent = 'Copied. Paste into OneNote with Cmd+V. / 已复制，用 Cmd+V 粘贴到 OneNote。';
+  } catch (e) {
+    statusEl.textContent = 'Copy failed: ' + e.message + ' / 复制失败';
+  }
+}
+
+function clearAll() {
+  srcEl.value = '';
+  render();
+  statusEl.textContent = '';
+}
+
+srcEl.addEventListener('input', render);
+
+try {
+  const saved = localStorage.getItem('latex-draft');
+  if (saved) srcEl.value = saved;
+} catch (e) {}
+
+MathJax.startup.promise.then(() => {
+  ready = true;
+  render();
+});
+</script>
+</body>
+</html>
