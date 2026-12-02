@@ -27,6 +27,8 @@
   #status { font-weight: 600; min-height: 1.2rem; margin-top: .5rem; }
   .help { font-size: .85rem; color: #555; line-height: 1.6; margin-top: 1rem; }
   code { background: #f3f4f6; padding: 0 .25rem; border-radius: 4px; }
+  #preview table { border-collapse: collapse; margin: .5rem 0; }
+  #preview td, #preview th { border: 1px solid #999; padding: 4px 8px; vertical-align: top; }
   .symbols { display: flex; flex-wrap: wrap; gap: .35rem; }
   .symbols button { background: #f3f4f6; color: #222; font-family: Menlo, Consolas, monospace; }
   .lib-item { display: flex; gap: .5rem; align-items: center; border: 1px solid #e5e7eb; border-radius: 6px; padding: .4rem .6rem; margin: .35rem 0; }
@@ -112,9 +114,11 @@ function escapeHtml(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function buildHtml(src) {
-  const parts = [];
-  const tokenized = src.replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (m, d, i) => {
+const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+
+// Replace each formula with a placeholder and store its MathML in parts
+function mathify(src, parts) {
+  return src.replace(MATH_RE, (m, d, i) => {
     const display = d !== undefined;
     const tex = (display ? d : i).trim();
     let mml;
@@ -126,13 +130,77 @@ function buildHtml(src) {
     parts.push(mml);
     return '\u0000' + (parts.length - 1) + '\u0000';
   });
-  return tokenized
-    .split(/\n\s*\n/)
-    .map(p => {
-      const text = escapeHtml(p).replace(/\n/g, ' ');
-      return '<p>' + text.replace(/\u0000(\d+)\u0000/g, (_, n) => parts[n]) + '</p>';
-    })
-    .join('\n');
+}
+
+function restore(s, parts) {
+  return s.replace(/\u0000(\d+)\u0000/g, (_, n) => parts[n]);
+}
+
+function isTableRow(line) {
+  return /^\s*\|.*\|\s*$/.test(line);
+}
+
+function isSeparatorRow(line) {
+  return /^\s*\|?\s*:?-{3,}/.test(line);
+}
+
+function parseRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+}
+
+// One table cell: formulas kept, <br> tags become line breaks
+function cellHtml(text, tag, parts) {
+  const withBreaks = mathify(text.replace(/<br\s*\/?>/gi, '\u0001'), parts);
+  const h = escapeHtml(withBreaks).replace(/\u0001/g, '<br>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return '<' + tag + ' style="border:1px solid #999;padding:4px 8px;vertical-align:top">' +
+    restore(h, parts) + '</' + tag + '>';
+}
+
+function tableHtml(header, rows, parts) {
+  const head = '<thead><tr>' + header.map(c => cellHtml(c, 'th', parts)).join('') + '</tr></thead>';
+  const body = '<tbody>' + rows.map(r => '<tr>' + r.map(c => cellHtml(c, 'td', parts)).join('') + '</tr>').join('') + '</tbody>';
+  return '<table style="border-collapse:collapse">' + head + body + '</table>';
+}
+
+function buildHtml(src) {
+  const parts = [];
+  const lines = src.split('\n');
+  const blocks = [];
+  let buf = [];
+  const flush = () => {
+    if (buf.length) { blocks.push({ type: 'text', text: buf.join('\n') }); buf = []; }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    if (isTableRow(lines[i]) && i + 1 < lines.length && isSeparatorRow(lines[i + 1])) {
+      flush();
+      const header = parseRow(lines[i]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(parseRow(lines[i]));
+        i++;
+      }
+      blocks.push({ type: 'table', header, rows });
+      continue;
+    }
+    buf.push(lines[i]);
+    i++;
+  }
+  flush();
+
+  return blocks.map(b => {
+    if (b.type === 'table') return tableHtml(b.header, b.rows, parts);
+    return b.text
+      .split(/\n\s*\n/)
+      .filter(p => p.trim() !== '')
+      .map(p => {
+        const h = restore(escapeHtml(mathify(p, parts)).replace(/\n/g, ' '), parts);
+        return '<p>' + h + '</p>';
+      })
+      .join('\n');
+  }).join('\n');
 }
 
 function render() {
